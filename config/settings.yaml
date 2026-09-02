@@ -1,0 +1,23 @@
+mode: paper
+symbol: BTCUSDT
+starting_cash: 10000
+
+strategy:
+  name: ai_ensemble
+  params:
+    minimum_return: 0.005
+    maximum_volatility: 0.05
+    minimum_confidence: 0.5
+
+risk:
+  risk_fraction: 0.005
+  max_position_fraction: 0.20
+  max_daily_loss_fraction: 0.02
+  max_drawdown_fraction: 0.10
+
+execution:
+  fee_bps: 10
+  slippage_bps: 5
+  quantity_step: 0.00001
+  minimum_quantity: 0.00001
+  minimum_notional: 10

@@ -1,0 +1,18 @@
+version: 1
+disable_existing_loggers: false
+formatters:
+  json:
+    format: '{"timestamp":"%(asctime)s","level":"%(levelname)s","logger":"%(name)s","message":"%(message)s"}'
+handlers:
+  stderr:
+    class: logging.StreamHandler
+    formatter: json
+    level: INFO
+loggers:
+  volatility_ghost:
+    handlers: [stderr]
+    level: INFO
+    propagate: false
+root:
+  handlers: [stderr]
+  level: WARNING
