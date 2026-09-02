@@ -136,6 +136,21 @@ class BinanceSpotClient(ExchangeClient):
     async def get_exchange_info(self) -> dict[str, Any]:
         return await self._public_request("GET", "/api/v3/exchangeInfo") or {}
 
+    async def get_account_balances(self) -> dict[str, Decimal]:
+        payload = await self._signed_request("GET", "/api/v3/account", {})
+        if payload is None:
+            return {}
+        balances = payload.get("balances")
+        if not isinstance(balances, list):
+            return {}
+        result: dict[str, Decimal] = {}
+        for entry in balances:
+            asset = entry.get("asset")
+            free = _parse_decimal(entry.get("free"))
+            if asset and free is not None and free > 0:
+                result[str(asset)] = free
+        return result
+
     async def _public_request(
         self, method: str, path: str
     ) -> dict[str, Any] | None:

@@ -32,6 +32,7 @@ class DecisionService:
                     if payload.get("mark_price") is not None
                     else None
                 ),
+                equity_history=payload.get("equity_history"),
             )
         except (TypeError, ValueError) as exc:
             return {"ok": False, "error": str(exc)}

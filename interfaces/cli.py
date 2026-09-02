@@ -12,13 +12,17 @@ from core.exceptions import ConfigurationError
 from core.registry import ComponentRegistry
 from execution.executor import PaperExecutionEngine
 from execution.orders import ExchangeRules
+from interfaces.permissions import TradingPermissions
 from risk.guardian import RiskGuardian
 from risk.limits import RiskLimits
 
 logger = logging.getLogger("volatility_ghost.cli")
 
 
-def build_app(config: AppConfig) -> TradingApp:
+def build_app(config: AppConfig, *, allow_order_submission: bool = False) -> TradingApp:
+    TradingPermissions(
+        mode=config.mode, allow_order_submission=allow_order_submission
+    ).validate()
     registry = ComponentRegistry(
         {
             "strategy": {

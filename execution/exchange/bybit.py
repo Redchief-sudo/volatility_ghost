@@ -150,6 +150,29 @@ class BybitSpotClient(ExchangeClient):
     async def get_exchange_info(self) -> dict[str, Any]:
         return await self._request("GET", "/v5/market/instruments-info", {"category": "spot"}) or {}
 
+    async def get_account_balances(self) -> dict[str, Decimal]:
+        payload = await self._request(
+            "GET", "/v5/account/wallet-balance", {"accountType": "UNIFIED"}
+        )
+        if payload is None or payload.get("retCode") != 0:
+            return {}
+        result_data = payload.get("result")
+        if not isinstance(result_data, dict):
+            return {}
+        rows = result_data.get("list")
+        if not isinstance(rows, list) or not rows:
+            return {}
+        coins = rows[0].get("coin")
+        if not isinstance(coins, list):
+            return {}
+        result: dict[str, Decimal] = {}
+        for entry in coins:
+            asset = entry.get("coin")
+            free = _parse_decimal(entry.get("walletBalance"))
+            if asset and free is not None and free > 0:
+                result[str(asset)] = free
+        return result
+
     async def _request(
         self, method: str, path: str, params: dict[str, Any] | None = None
     ) -> dict[str, Any] | None:

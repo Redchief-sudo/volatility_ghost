@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any, Optional
 
 from core.orchestrator import Orchestrator
@@ -33,9 +34,10 @@ class TradingApp:
         symbol: str = "BTCUSDT",
         risk_fraction: float = 0.01,
         mark_price: Optional[float] = None,
+        equity_history: Optional[Sequence[float]] = None,
     ) -> dict[str, Any]:
         if self.risk_guardian is not None:
-            allowed, reason = self.risk_guardian.assess(balance)
+            allowed, reason = self.risk_guardian.assess(balance, equity_history)
             if not allowed:
                 return {
                     "signal": "neutral",

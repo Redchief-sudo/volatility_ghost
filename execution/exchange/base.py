@@ -66,3 +66,8 @@ class ExchangeClient(ABC):
     async def get_exchange_info(self) -> dict[str, Any]:
         """Return raw exchange metadata used to refresh trading rules."""
         raise NotImplementedError
+
+    @abstractmethod
+    async def get_account_balances(self) -> dict[str, Decimal]:
+        """Return free balance per asset from the authenticated account."""
+        raise NotImplementedError

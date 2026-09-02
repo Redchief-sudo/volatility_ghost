@@ -2,12 +2,17 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from decimal import Decimal
 from typing import Any
 
 from core.constants import OrderStatus
 from execution.exchange.base import ExchangeClient, LiveOrderResult
 
 logger = logging.getLogger(__name__)
+
+
+def _decimal(value: Any) -> Decimal:
+    return value if isinstance(value, Decimal) else Decimal(str(value))
 
 
 async def reconcile_order(
@@ -135,23 +140,48 @@ class OrderReconciliationLoop:
 
 
 class PortfolioReconciler:
-    """Reconciles internal position against exchange account snapshot.
+    """Reconciles internal position/cash state against the exchange's actual
+    account balances.
 
-    This is intentionally a scaffold. A production implementation would fetch
-    the exchange balance, compare it to internal state, and emit alerts or
-    corrections for mismatches.
+    ``expected_position`` maps asset symbol (e.g. "BTC", "USDT") to the
+    locally-tracked free balance. A discrepancy is reported whenever the
+    exchange-reported balance differs from the expected one beyond
+    ``tolerance`` (in absolute asset units, to absorb rounding noise from
+    fees/precision, not real drift).
     """
 
-    def __init__(self, exchange: ExchangeClient):
+    def __init__(self, exchange: ExchangeClient, tolerance: Decimal = Decimal("1e-8")):
         self.exchange = exchange
+        self.tolerance = tolerance
 
     async def reconcile(
         self,
         expected_position: dict[str, Any],
     ) -> dict[str, Any]:
+        actual = await self.exchange.get_account_balances()
+        discrepancies: list[dict[str, Any]] = []
+        assets = set(expected_position) | set(actual)
+        for asset in sorted(assets):
+            expected_amount = _decimal(expected_position.get(asset, 0))
+            actual_amount = actual.get(asset, Decimal("0"))
+            if abs(expected_amount - actual_amount) > self.tolerance:
+                discrepancies.append(
+                    {
+                        "asset": asset,
+                        "expected": float(expected_amount),
+                        "actual": float(actual_amount),
+                        "difference": float(actual_amount - expected_amount),
+                    }
+                )
+        status = "matched" if not discrepancies else "discrepancy_found"
+        if discrepancies:
+            logger.warning(
+                "portfolio_reconciliation_discrepancy",
+                extra={"discrepancies": discrepancies},
+            )
         return {
-            "status": "not_implemented",
+            "status": status,
             "expected": expected_position,
-            "actual": None,
-            "discrepancies": [],
+            "actual": {asset: float(amount) for asset, amount in actual.items()},
+            "discrepancies": discrepancies,
         }
