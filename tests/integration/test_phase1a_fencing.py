@@ -203,6 +203,7 @@ def test_suspended_owner_process_is_fenced_after_takeover(tmp_path):
         stale_token = int(ready[1])
         time.sleep(0.4)  # let it trade
         _suspend_between_transactions(proc, ledger_path)
+        frozen_at = datetime.now(timezone.utc)
         time.sleep(3.0 + 0.6)  # past its 3 s lease
         new_owner = Ledger(ledger_path)
         venue_caps = __import__("execution.simulator", fromlist=["SimulatedExchange"]).SimulatedExchange({}, {}, {}, lambda s: None).capabilities()
@@ -221,8 +222,14 @@ def test_suspended_owner_process_is_fenced_after_takeover(tmp_path):
         late = new_owner._conn.execute("SELECT COUNT(*) FROM dispatch_events WHERE token=? AND ts > ?", (stale_token, taken_at.isoformat())).fetchone()[0]
     assert late == 0, "stale owner journaled a request after losing ownership"
     store = PaperVenueStore(venue_path)
-    late_trades = [t for t in store.load_trades() if t.timestamp > grant["ready_at"]]
-    assert not late_trades, "stale owner's request executed at the venue after takeover"
+    # Judged by when the venue *received* the order, not by the trade's time: this
+    # venue lives in the frozen process, so an order it received before the freeze
+    # may execute on resume. That one was sent by the rightful owner.
+    received = {o.client_order_id: datetime.fromisoformat(o.state["created_at"]) for o in store.load_orders()}
+    trades = store.load_trades()
+    assert trades and all(t.client_order_id in received for t in trades)
+    late_requests = [t for t in trades if received[t.client_order_id] > frozen_at]
+    assert not late_requests, "a request the venue received after the owner was suspended was executed"
     assert new_owner.verify_chain()["ok"]
 
 

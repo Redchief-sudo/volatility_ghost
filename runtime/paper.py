@@ -16,7 +16,7 @@ from data.feeds.live.events import BarEvent, BookEvent, FeedStatusEvent, MarketE
 from data.feeds.live.service import MarketDataService
 from data.indicators.volatility import average_true_range
 from execution.intent import Reservation
-from execution.disposition import DispositionResolver, LedgerView, attribute_history, fill_from_trade
+from execution.disposition import DispositionResolver, LedgerView, attribute_history, fill_from_trade, repeated_trade_ids
 from execution.disposition import _legs as trade_legs
 from execution.exchange.base import LiveOrderResult
 from execution.fencing import OwnershipManager, OwnershipSettings
@@ -385,16 +385,17 @@ class PaperTradingRuntime:
         if not activity.complete:
             self.orders._integrity("venue_history_incomplete", {"reason": activity.incomplete_reason})
             return 0
-        recovered = 0
+        attributable = []
         for trade in activity.trades:
-            if not (trade.client_order_id and trade.client_order_id in self.orders.orders):
+            if trade.client_order_id and trade.client_order_id in self.orders.orders:
+                attributable.append(fill_from_trade(trade))
+            else:
                 self.orders._integrity("venue_trade_unattributable", {"trade_id": trade.trade_id, "client_order_id": trade.client_order_id})
-                continue
-            # Every venue trade goes through the one booking path, which books
-            # it, accepts an identical booked copy, or contains a contradiction.
-            if await self.orders.on_fill(fill_from_trade(trade)):
-                logger.warning("venue_fill_recovered", extra={"trade_id": trade.trade_id, "client_order_id": trade.client_order_id})
-                recovered += 1
+        # The one path from history to booking: books a trade, accepts an
+        # identical booked copy, or contains a contradiction.
+        recovered = await self.orders.book_venue_fills(attributable, repeated_trade_ids(activity))
+        if recovered:
+            logger.warning("venue_fills_recovered", extra={"count": recovered})
         return recovered
 
     # ============================================================== main loop
@@ -1051,6 +1052,7 @@ class PaperTradingRuntime:
         if gaps:
             logger.warning("fill_conflict_evidence_incomplete", extra={"problems": gaps})
             return 0
+        # One record per id: coverage above refuses a history that repeats any (R256-01).
         trades = {t.trade_id: t for t in activity.trades}
         concluded = 0
         for fill_id in sorted(self.orders.conflicting_fills):

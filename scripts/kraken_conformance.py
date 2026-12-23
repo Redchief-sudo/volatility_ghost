@@ -107,7 +107,7 @@ from data.feeds.live.events import BookEvent, FeedStatusEvent
 from data.feeds.live.kraken import KrakenSpotAdapter, PairPrecision, fetch_ohlc, kraken_public_result
 from execution.account_lock import AccountLocked
 from execution.disposition import _legs as trade_legs
-from execution.disposition import fill_from_trade
+from execution.disposition import fill_from_trade, repeated_identities, repeated_trade_ids
 from execution.fencing import OwnershipManager, OwnershipSettings
 from execution.intent import Reservation
 from execution.order_manager import OrderManager
@@ -695,6 +695,10 @@ async def _sync(client: KrakenSpotClient, book: RunBook, started: datetime, repo
         activity = await client.account_activity(started, datetime.now(timezone.utc))
         if activity.complete:
             trades = {t.trade_id: t for t in activity.trades if t.client_order_id in ours}
+            again = sorted(repeated_trade_ids(activity) & set(trades))
+            if again:  # never adopt one of several records as the run's book
+                report.check("venue trade record holds each run trade once (R256-02)", False, repeated=again)
+                return False
             changed = sorted(tid for tid in book.trades if tid in trades and trades[tid] != book.trades[tid])
             vanished = sorted(set(book.trades) - set(trades))
             if changed or vanished:
@@ -1318,7 +1322,7 @@ def _foreign_items(activity: Any, ours: set[str]) -> dict[str, str]:
     venue does not promise ids unique across its record types), each with its
     exact terms. An attestation covers an identity *with these terms*: an
     entry amended afterwards is a new, unattested one. Repeated identities of
-    one type are refused by ``_repeated_identities``."""
+    one type are refused by ``repeated_identities``."""
     our_trade_ids = {t.trade_id for t in activity.trades if t.client_order_id in ours}
     items: dict[str, str] = {}
     for t in activity.trades:
@@ -1332,17 +1336,6 @@ def _foreign_items(activity: Any, ours: set[str]) -> dict[str, str]:
         if not _is_leg(m, our_trade_ids):
             items[f"movement:{m.movement_id}"] = f"movement {m.kind} {m.amount} {m.asset} reference {m.reference}"
     return items
-
-
-def _repeated_identities(activity: Any) -> list[str]:
-    """Identities the venue's record holds more than once within one type -
-    the run's own included. One id is one event: a second record under it,
-    identical or not, cannot be told apart, attested or counted."""
-    seen: dict[str, int] = {}
-    for identity in ([f"trade:{t.trade_id}" for t in activity.trades] + [f"order:{o.exchange_order_id}" for o in activity.order_history]
-                     + [f"movement:{m.movement_id}" for m in activity.movements]):
-        seen[identity] = seen.get(identity, 0) + 1
-    return sorted(identity for identity, count in seen.items() if count > 1)
 
 
 def _attested_items(named: list[str], foreign: dict[str, str]) -> tuple[dict[str, str], list[str]]:
@@ -1384,7 +1377,7 @@ def _window_problems(client: KrakenSpotClient, activity: Any, end: dict[str, Any
     unattested = {i: terms for i, terms in sorted(foreign.items()) if attested.get(i) != terms}
     if unattested:
         problems.append(f"run window: foreign activity not attested {unattested}")
-    repeated = _repeated_identities(activity)
+    repeated = repeated_identities(activity)
     if repeated:
         problems.append(f"run window: the venue's record repeats identities {repeated}")
     if [o for o in activity.open_orders if o.client_order_id in ours]:
@@ -1430,13 +1423,13 @@ async def _conclude_fill_conflicts(session: Session, activity: Any) -> dict[str,
     contradicts the booked copy stays contained: an investigation, never
     settled by code. Returns why not (None: concluded) per fill id."""
     outcome: dict[str, str | None] = {}
+    repeated = repeated_trade_ids(activity)
     for fill_id in sorted(session.orders.conflicting_fills):
-        records = [t for t in activity.trades if t.trade_id == fill_id]
-        trade = records[0] if records else None
+        trade = next((t for t in activity.trades if t.trade_id == fill_id), None)
         if not activity.complete:
             outcome[fill_id] = "the venue's record is not complete"
-        elif len(records) > 1:  # R255-02: which of them settles it?
-            outcome[fill_id] = f"the venue's record holds {len(records)} trades under this id"
+        elif fill_id in repeated:  # R255-02: which of them settles it?
+            outcome[fill_id] = "the venue's record holds more than one trade under this id"
         elif trade is None or not trade.client_order_id:
             outcome[fill_id] = "the venue's record holds no attributable trade under this id"
         elif any(m.reference == fill_id and m.kind not in ("trade", "fee") for m in activity.movements):
@@ -1455,15 +1448,20 @@ async def _ledger_problems(session: Session, activity: Any, ours: set[str]) -> l
     (order, symbol, side, quantity, price, fee, fee asset, liquidity, cost)
     and per order on the filled quantity, in memory and as persisted.
 
-    Each venue trade is first offered to ``OrderManager.on_fill``, the
-    ledger's one booking path: an exact copy is a no-op, a fill the history
-    showed late is booked, and different terms under a known id are recorded
-    durably as a fill conflict. Nothing is ever changed to match here: a
+    Each venue trade is first offered to ``OrderManager.book_venue_fills``,
+    the one path from history to booking: an exact copy is a no-op, a fill the
+    history showed late is booked, and different terms under a known id, or
+    an unbooked id the record repeats, are recorded durably as a fill
+    conflict. Nothing is ever changed to match here: a
     remaining difference is reported and blocks completion."""
     problems: list[str] = []
-    venue = {t.trade_id: t for t in activity.trades if t.client_order_id in ours}
-    for trade in venue.values():
-        await session.orders.on_fill(fill_from_trade(trade))
+    run_trades = [t for t in activity.trades if t.client_order_id in ours]
+    repeated = repeated_trade_ids(activity)
+    # Converted here, not by the order manager: a fault in its conversion shows as a conflict.
+    await session.orders.book_venue_fills((fill_from_trade(t) for t in run_trades), repeated)
+    venue = {t.trade_id: t for t in run_trades}
+    if again := sorted(repeated & set(venue)):
+        problems.append(f"ledger: the venue's record repeats run trades {again}")
     booked = {f.fill_id: f for f in session.ledger.load_fills() if f.client_order_id in ours}
     for trade_id in sorted(set(venue) - set(booked)):
         problems.append(f"ledger: venue trade {trade_id} ({venue[trade_id].client_order_id}) is not booked")
@@ -1800,7 +1798,7 @@ async def recover(http: aiohttp.ClientSession, session: Session, args: argparse.
         window = await session.client.account_activity(started, datetime.now(timezone.utc))
         foreign = _foreign_items(window, set(orders.values()))
         entries, refused = _attested_items(ids, foreign)
-        repeated = _repeated_identities(window)
+        repeated = repeated_identities(window)
         if report.check("recovery: every attested id is foreign activity in the run window", window.complete and not refused and not repeated,
                         unknown=refused, repeated=repeated, complete=window.complete):
             state.setdefault("foreign_attestations", []).append({"ids": ids, "account": account, "entries": entries, "reason": args.attest_reason,

@@ -3,13 +3,13 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Collection, Iterable
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any
 
 from core.constants import OrderSide, OrderStatus, OrderType, TimeInForce
-from execution.disposition import DispositionResolver, LedgerView, fill_from_trade
+from execution.disposition import DispositionResolver, LedgerView, fill_from_trade, repeated_trade_ids
 from execution.exchange.base import ExchangeClient, LiveOrderResult
 from execution.fencing import DispatchAuthorization, OwnershipManager
 from execution.intent import OrderIntent, Reservation
@@ -527,7 +527,9 @@ class OrderManager:
         if not activity.order_history_complete:
             return None, "venue order history incomplete"
         records = [o for o in activity.order_history if o.client_order_id == order.client_order_id]
-        return (records[-1] if records else None), None
+        if len(records) > 1:  # which of them is the disposition? never selected (R256-01 class)
+            return None, f"venue order history holds {len(records)} records for the order"
+        return (records[0] if records else None), None
 
     async def apply_venue_state(self, result: LiveOrderResult, *, direct_answer: bool = False) -> None:
         """Merge a venue order snapshot into local state.
@@ -629,6 +631,28 @@ class OrderManager:
             )
             self._notify_status(order)
 
+    async def book_venue_fills(self, fills: Iterable[Fill], repeated: Collection[str]) -> int:
+        """Offer fills read from the venue's history to the ledger: the one
+        way from history to booking. Returns how many were booked now.
+
+        ``repeated``: the trade ids that history holds more than once, judged
+        on the *whole* record (``repeated_trade_ids``), not on ``fills``: a
+        copy may name another order. If neither booked nor held, such a trade
+        is not booked from any of its copies: each is contained as a fill
+        conflict, durably, and the conflict is concluded on the venue's
+        record once that holds the trade exactly once (R256-02). A booked or
+        held fill is compared with every copy, as with any redelivery."""
+        booked = 0
+        for fill in fills:
+            if fill.fill_id in repeated:
+                async with self._lock:
+                    if self.ledger.get_fill(fill.fill_id) is None and fill.fill_id not in self.pending_fills:
+                        self._contain_conflict(fill, None, "repeated in venue history")
+                        continue
+            if await self.on_fill(fill):
+                booked += 1
+        return booked
+
     async def book_from_venue_history(self, order: ManagedOrder) -> int:
         """Book this order's venue trades that the ledger has not booked."""
         caps = self.exchange.capabilities()
@@ -638,11 +662,8 @@ class OrderManager:
         except Exception:
             logger.exception("venue_history_unavailable", extra={"client_order_id": order.client_order_id})
             return 0
-        booked = 0
-        for trade in activity.trades:
-            if trade.client_order_id == order.client_order_id:
-                if await self.on_fill(fill_from_trade(trade)):  # dedupes and checks terms
-                    booked += 1
+        booked = await self.book_venue_fills(
+            (fill_from_trade(t) for t in activity.trades if t.client_order_id == order.client_order_id), repeated_trade_ids(activity))
         if booked:
             logger.warning("fills_booked_from_venue_history", extra={"client_order_id": order.client_order_id, "count": booked})
         return booked
@@ -684,10 +705,10 @@ class OrderManager:
                 self._flag_unresolved(order, ("no disposition resolver configured",))
                 continue
             verdict = await self.resolver.evaluate(order, self.ledger.last_dispatch(cid), self.ledger_view())
-            for trade in verdict.unbooked_trades:
-                if trade.client_order_id in self.orders:
-                    logger.warning("delayed_fill_recovered_from_venue_history", extra={"trade_id": trade.trade_id, "client_order_id": trade.client_order_id})
-                    await self.on_fill(fill_from_trade(trade))
+            delayed = [t for t in verdict.unbooked_trades if t.client_order_id in self.orders]
+            if delayed:
+                logger.warning("delayed_fills_in_venue_history", extra={"trade_ids": [t.trade_id for t in delayed], "client_order_id": cid})
+                await self.book_venue_fills((fill_from_trade(t) for t in delayed), verdict.repeated_trades)
             if verdict.venue_record is not None:
                 # The venue's own historical record is the disposition.
                 logger.warning("disposition_from_venue_order_history", extra={"client_order_id": cid, "status": verdict.venue_record.status.value})

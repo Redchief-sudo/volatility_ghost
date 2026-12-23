@@ -1,6 +1,6 @@
 # Rev.2.5.x — Kraken Spot venue (isolated development)
 
-**Version: Rev.2.5.6** (from the `VERSION` file; every package states it).
+**Version: Rev.2.5.7** (from the `VERSION` file; every package states it).
 
 | Version | Revision | What |
 |---|---|---|
@@ -10,7 +10,8 @@
 | Rev.2.5.3 | `896fb97` (tag `rev-2.5.3`) | Execution-outcome, inventory-obligation and run-completion authority; K252-EXT remediation (section 13); probe rerun provisionally accepted, source review pending |
 | Rev.2.5.4 | `e3d8407` (tag `rev-2.5.4`) | Auditor probes as permanent regressions (section 14); production source identical to Rev.2.5.3; forensic evidence accepted, production source HOLD (R254-01/02) |
 | Rev.2.5.5 | `4d18813` (tag `rev-2.5.5`) | Completion judged on one complete, current body of evidence; R254-01/02 remediation (section 15); externally audited — production NO-GO (R255-01..03) |
-| Rev.2.5.6 | branch tip at packaging (see the package manifest) | Confirmed account snapshot, typed venue identities, atomic conflict conclusion; R255-01..03 remediation (section 16); not yet audited |
+| Rev.2.5.6 | `db6ff8a` (tag `rev-2.5.6`) | Confirmed account snapshot, typed venue identities, atomic conflict conclusion; R255-01..03 remediation (section 16); externally audited — corrections accepted for the inspected scope, approval HOLD (R256-01, fencing test) |
+| Rev.2.5.7 | branch tip at packaging (see the package manifest) | One rule for repeated venue records on every path; R256-01 verified not reachable, R256-02 corrected (section 17); not yet audited |
 
 **Git history.** The build workspace was replaced after Rev.2.5.5. The repository was rebuilt from the delivered
 Rev.2.5.5 package (SHA-256 `f805ccde…0dfae`, the audited one; every manifest entry verified): its first commit is that
@@ -515,3 +516,49 @@ nothing was sent after the takeover. The test should judge by time of receipt; t
 Verification (SIMULATED): see the package's evidence README for the figures of the packaged revision. The auditor's own
 probes are preserved byte for byte and pass; the auditor's R255 probe script was not supplied, so the reproductions are ours.
 This revision has had **no independent review** before delivery; it is submitted for one.
+
+## 17. Rev.2.5.7 — no copy of a repeated venue record is ever selected (R256-01/02)
+
+Scope: the open finding of the independent audit of Rev.2.5.6, its defect class, and the intermittent fencing test.
+The workspace was replaced again: this repository's first commit is the delivered, audited Rev.2.5.6 package (SHA-256
+`0e6e4164…84f3`), unchanged.
+
+**R256-01 — verified on the unmodified Rev.2.5.6: not reachable.** The auditor reported that
+`runtime/paper.py::conclude_fill_conflicts` builds a dictionary by trade id, so that the last of two contradictory records
+would settle a conflict. The dictionary is there, but `DispositionResolver._coverage` runs first and refused any history
+with a repeated trade id. Contradictory (either order) and identical records, with the fill booked and not booked: 6 of 6
+refused, conflict open, ledger unchanged. With that one rule disabled, the wrong conclusion follows (4 of 6), so the probe
+does detect it. **But no test protected the rule:** with it removed, the whole Rev.2.5.6 suite still passed (786 passed,
+6 skipped). It is now tested directly.
+
+**R256-02 — the same class, reachable from the account-history interface, found by us.** Three paths booked trades from
+venue history without that check: restart recovery (`recover_venue_fills`), `book_from_venue_history`, and the delayed fills
+the disposition resolver returns. If the ledger lacked the fill and the history held two contradictory records, the first was
+booked. Reproduced at restart: 107.01 booked where the trade was 100.01. The second record was contained and the kill
+switch engaged, but the wrong fill stayed booked after the history was clean again. The conformance runner's `_sync` and
+`_ledger_problems` collapsed copies in the same way; there the completion gate refused afterwards. An order's disposition was
+taken from the last of several history records.
+
+Reachability: neither shipped venue can produce this today. The paper venue's store has a UNIQUE constraint on the trade id,
+and the Kraken adapter reads trades from objects keyed by id and checks them against Kraken's own count. It matters for the
+next adapter, and because the ledger must not depend on it.
+
+Correction:
+
+* `execution/disposition.py::repeated_identities` is the one rule; the conformance runner's own copy is gone. Coverage uses it.
+* `OrderManager.book_venue_fills` is the one way from history to booking. A repeated trade that is neither booked nor held is
+  not booked from any copy: every copy is recorded durably as a fill conflict. Once the history holds the trade exactly once,
+  the existing conclusion path books it. Repeats are judged on the whole record, since a copy may name another order.
+* Several history records for one order dispose of nothing: the order stays unresolved.
+* The resolver's evidence digest failed (`TypeError`) on a repeated trade id with one record naming no order. Corrected.
+
+Behaviour change: an unbooked trade that history repeats *identically* is now contained too (kill switch), not booked.
+
+**Fencing test corrected.** `test_suspended_owner_process_is_fenced_after_takeover` judged by the trade's time; it now judges
+by when the venue received the order (section 16 explains the cause). With the freeze forced between receipt and execution,
+the old assertion failed 8 of 8 and the new one passed 8 of 8. With deadline enforcement removed at the venue, so that a
+request is received after the takeover and executed, the new one failed 8 of 8. No production fencing code changed.
+
+No schema change; no operator action. Rollback: Rev.2.5.6 reads the same ledger.
+
+Verification (SIMULATED): see the package's evidence README. **No independent review** before delivery; submitted for one.

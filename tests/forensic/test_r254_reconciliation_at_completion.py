@@ -221,10 +221,10 @@ async def _ledger_problems_for(*, venue_trades, fills, memory, persisted):
     fill = lambda tid, qty: Fill(tid, "c-1", "BTCUSD", OrderSide.BUY, D(qty), D("100"), D("0.1"), "USD", "taker", at)  # noqa: E731
     order = lambda qty: SimpleNamespace(client_order_id="c-1", filled_quantity=D(qty))  # noqa: E731
 
-    async def on_fill(f):
-        return False
+    async def book_venue_fills(fills, repeated):
+        return 0
 
-    session = SimpleNamespace(orders=SimpleNamespace(on_fill=on_fill, orders={"c-1": order(memory)} if memory else {}),
+    session = SimpleNamespace(orders=SimpleNamespace(book_venue_fills=book_venue_fills, orders={"c-1": order(memory)} if memory else {}),
                               ledger=SimpleNamespace(load_fills=lambda: [fill(*f) for f in fills], load_orders=lambda: [order(persisted)] if persisted else []))
     return await kc._ledger_problems(session, SimpleNamespace(trades=[trade(*t) for t in venue_trades]), {"c-1"})
 

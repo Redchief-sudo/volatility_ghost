@@ -20,6 +20,7 @@ import pytest
 
 import scripts.kraken_conformance as kc
 from core.constants import OrderSide, OrderStatus, OrderType
+from execution.disposition import fill_from_trade
 from execution.exchange.base import AssetBalance, BalanceMovement, LiveOrderResult, VenueTrade
 from execution.order_manager import OrderManager
 from execution.order_state import Fill, ManagedOrder
@@ -209,7 +210,7 @@ def test_every_record_keeps_its_own_identity():
     activity = _activity(trades=(_trade("X"),), order_history=(LiveOrderResult(OrderStatus.CANCELED, "c9", exchange_order_id="X"),),
                          movements=(BalanceMovement("X", "USD", D("5"), "deposit", "R", T0),))
     foreign = kc._foreign_items(activity, set())
-    assert set(foreign) == {"trade:X", "order:X", "movement:X"} and not kc._repeated_identities(activity)
+    assert set(foreign) == {"trade:X", "order:X", "movement:X"} and not kc.repeated_identities(activity)
     entries, refused = kc._attested_items(["X"], foreign)
     assert not entries and "ambiguous" in refused[0] and all(i in refused[0] for i in foreign)
     assert kc._attested_items(["order:X"], foreign) == ({"order:X": foreign["order:X"]}, [])
@@ -240,7 +241,7 @@ def test_two_records_under_one_identity_are_refused_even_when_attested(kind, rec
 
 async def test_a_conflict_is_not_settled_by_one_of_two_venue_records():
     session = SimpleNamespace(orders=SimpleNamespace(conflicting_fills={"X": [{}]}), client=None)
-    assert "holds 2 trades" in (await kc._conclude_fill_conflicts(session, _activity(trades=(_trade("X", "c"), _trade("X", "c", "101")))))["X"]
+    assert "more than one trade" in (await kc._conclude_fill_conflicts(session, _activity(trades=(_trade("X", "c"), _trade("X", "c", "101")))))["X"]
 
 
 # ------------------------------------------------------------------ R255-01
@@ -268,3 +269,36 @@ async def test_any_difference_between_the_two_reads_is_reported(before, after, p
     (problem,) = await kc._changed_since(client, T0, _activity(**before), first_balances)
     assert f"reconciled - {part}:" in problem
     assert not await kc._changed_since(client, T0, _activity(**after), second_balances)  # unchanged: nothing reported
+
+
+# ----------------------------------------- R256-02 in the conformance runner
+@pytest.mark.parametrize("prices", [("100", "101"), ("101", "100"), ("100", "100")])
+async def test_the_run_book_never_adopts_one_of_several_records(prices):
+    """Identical copies too: per order they add up to the expected quantity once collapsed."""
+    trades = tuple(_trade("X", "c", p) for p in prices)
+
+    async def account_activity(start, end):
+        return _activity(trades=trades)
+
+    book, report = kc.RunBook("BTC", "USD", synced=False), kc.Report("BTCUSD", "SIMULATED", "", "", {})
+    book.orders, book.expected = {"buy": "c"}, {"c": D("1")}
+    assert not await kc._sync(SimpleNamespace(account_activity=account_activity), book, T0, report, timeout=0.5)
+    assert not book.trades and any("each run trade once" in c["check"] and not c["ok"] for c in report.checks)
+
+
+async def test_the_ledger_comparison_hands_over_every_copy_and_reports_the_repeat():
+    offered = []
+
+    async def book_venue_fills(fills, repeated):
+        offered.append(([f.fill_id for f in fills], set(repeated)))
+        return 0
+
+    booked = fill_from_trade(_trade("X", "c"))
+    order = SimpleNamespace(client_order_id="c", filled_quantity=D("1"))
+    session = SimpleNamespace(orders=SimpleNamespace(book_venue_fills=book_venue_fills, orders={"c": order}),
+                              ledger=SimpleNamespace(load_fills=lambda: [booked], load_orders=lambda: [order]))
+    copies = (_trade("X", "c"), _trade("X", "c"))
+    problems = await kc._ledger_problems(session, _activity(trades=copies), {"c"})
+    assert offered == [(["X", "X"], {"X"})]
+    assert problems == ["ledger: the venue's record repeats run trades ['X']"]  # all else agrees: the repeat alone refuses
+    assert not await kc._ledger_problems(session, _activity(trades=copies[:1]), {"c"})

@@ -10,6 +10,7 @@ from tests.fixtures.fake_kraken import _Reject
 from tests.forensic.test_auditor_rev252_probes import RUN_RESIDUAL, venue  # noqa: F401  (fixture)
 from tests.forensic.test_r254_reconciliation_at_completion import SELL, _run_with_open_residual
 from tests.unit.test_kraken_conformance_harness import LIMITS, _args, _failed, _real_orders, _run, _run_phase
+from tests.support.book_nothing import book_nothing
 
 LIVE = ("--live", "--confirm-live", *LIMITS)
 RECOVER = ("--recover", "--confirm-live")
@@ -252,7 +253,7 @@ async def test_the_gate_refuses_an_order_the_ledger_has_not_concluded_even_if_ev
     monkeypatch.setattr(kc, "_venue_state", terminal)
     session = SimpleNamespace(
         ledger=SimpleNamespace(open_dispatches=lambda: [], dispatch_send_authorized=lambda c, a: True, load_fills=lambda: [], load_orders=lambda: [order]),
-        orders=SimpleNamespace(orders={"c-1": order}, is_consistent=True, record_identity_evidence=lambda *a: True),
+        orders=SimpleNamespace(orders={"c-1": order}, is_consistent=True, record_identity_evidence=lambda *a: True, book_venue_fills=book_nothing),
         client=SimpleNamespace(instruments=SimpleNamespace(pair=lambda s: SimpleNamespace(lot_decimals=8, ordermin=D("0.00005"), base="BTC")),
                                account_activity=activity, get_balance_detail=balances))
     gate = await kc._completion_gate(session, "BTCUSD", {"rest": "c-1"}, kc._utcnow(), start_totals={})

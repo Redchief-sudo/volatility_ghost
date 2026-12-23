@@ -30,6 +30,7 @@ from persistence.ledger import Ledger
 from tests.fixtures.fake_kraken import API_KEY, SECRET, SIM_RATE, FakeKraken
 from tests.fixtures.fencing import owned
 from tests.unit.test_kraken_conformance_harness import LIMITS, _args, _failed, _real_orders, _run, _run_phase
+from tests.support.book_nothing import book_nothing
 
 GENESIS = datetime(2026, 1, 1, tzinfo=timezone.utc)
 FEE = D("0.004")
@@ -448,7 +449,7 @@ async def test_the_completion_gate_refuses_an_unconcluded_dispatch_even_for_a_te
     order = LiveOrderResult(OrderStatus.CANCELED, cid, exchange_order_id="O1", filled_quantity=D("0"))
     ledger = SimpleNamespace(open_dispatches=lambda: [{"client_order_id": cid}], dispatch_send_authorized=lambda c, a: True,
                              load_fills=lambda: [], load_orders=lambda: [order])
-    orders = SimpleNamespace(orders={cid: order}, is_consistent=True, identity_conflicts={}, conflicting_fills={}, pending_fills={}, record_identity_evidence=lambda *a: True)
+    orders = SimpleNamespace(orders={cid: order}, is_consistent=True, identity_conflicts={}, conflicting_fills={}, pending_fills={}, record_identity_evidence=lambda *a: True, book_venue_fills=book_nothing)
     pair = SimpleNamespace(lot_decimals=8, ordermin=D("0.00005"), base="BTC")
 
     async def activity(start, end):
@@ -770,7 +771,7 @@ async def test_the_completion_gate_refuses_while_any_contradictory_evidence_is_o
     order = SimpleNamespace(client_order_id="c-1", status=OrderStatus.CANCELED, filled_quantity=D("0"), exchange_order_id="O1")
     ledger = SimpleNamespace(open_dispatches=lambda: [], dispatch_send_authorized=lambda c, a: True, load_fills=lambda: [], load_orders=lambda: [order])
     orders = SimpleNamespace(orders={"c-1": order}, is_consistent=False, identity_conflicts={}, conflicting_fills={"T9": [{}]}, pending_fills={},
-                             record_identity_evidence=lambda *a: True)
+                             record_identity_evidence=lambda *a: True, book_venue_fills=book_nothing)
     pair = SimpleNamespace(lot_decimals=8, ordermin=D("0.00005"), base="BTC")
 
     async def activity(start, end):

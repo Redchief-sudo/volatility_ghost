@@ -38,8 +38,8 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections import defaultdict
-from collections.abc import Callable, Mapping
+from collections import Counter, defaultdict
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -81,6 +81,7 @@ class Verdict:
     awaiting_finality: bool = False  # normal: the venue could still act on it
     authorization: VoidAuthorization | None = None  # issued only with void=True
     venue_record: LiveOrderResult | None = None  # the venue's own historical record of the order
+    repeated_trades: frozenset[str] = frozenset()  # trade ids the venue's record holds more than once
 
     @property
     def executed(self) -> bool:
@@ -99,6 +100,28 @@ def _legs(trade: VenueTrade, base: str, quote: str) -> dict[str, Decimal]:
         legs[quote] += notional
     legs[trade.fee_asset] -= trade.fee
     return {a: v for a, v in legs.items() if v != 0}
+
+
+def _repeated(ids: Iterable[str]) -> list[str]:
+    return sorted(i for i, count in Counter(ids).items() if count > 1)
+
+
+def repeated_identities(activity: AccountActivity) -> list[str]:
+    """Identities (``trade:``, ``order:`` or ``movement:`` and the venue's id)
+    the venue's record holds more than once within one type. One id is one
+    event: a second record under it, identical or not, cannot be told apart,
+    attested, counted or booked. The one rule for every consumer of account
+    history (R255-02, R256-01): never select one of the copies."""
+    return [f"{kind}:{i}" for kind, ids in (
+        ("movement", [m.movement_id for m in activity.movements]),
+        ("order", [o.exchange_order_id for o in activity.order_history if o.exchange_order_id]),
+        ("trade", [t.trade_id for t in activity.trades]),
+    ) for i in _repeated(ids)]
+
+
+def repeated_trade_ids(activity: AccountActivity) -> frozenset[str]:
+    """The trades among ``repeated_identities``."""
+    return frozenset(_repeated(t.trade_id for t in activity.trades))
 
 
 def _same_terms(trade: VenueTrade, fill: Fill) -> bool:
@@ -150,7 +173,9 @@ class DispositionResolver:
         # disposition (accepted then cancelled, rejected, expired, filled):
         # absence from the open list never makes it VOID (IA-EXT-12).
         records = [o for o in activity.order_history if o.client_order_id == cid]
-        venue_record = records[-1] if records else None
+        venue_record = records[0] if len(records) == 1 else None  # one of several is never selected (R256-01 class)
+        if len(records) > 1:
+            reasons.append(f"venue order history holds {len(records)} records for the order")
         if not activity.order_history_complete:
             reasons.append("venue order history incomplete")
         if venue_record is not None:
@@ -175,7 +200,8 @@ class DispositionResolver:
             "venue": caps.venue,
         }
         if reasons:
-            return Verdict(False, tuple(reasons), tuple(unbooked), evidence, venue_record=venue_record)
+            return Verdict(False, tuple(reasons), tuple(unbooked), evidence, venue_record=venue_record,
+                           repeated_trades=repeated_trade_ids(activity))
         return Verdict(True, (), tuple(unbooked), evidence, authorization=VoidAuthorization.issue(cid, evidence, seal=_VOID_SEAL))
 
     # ------------------------------------------------------------- checks
@@ -211,9 +237,9 @@ class DispositionResolver:
             problems.append("venue history begins after the ambiguity window starts")
         if not activity.open_orders_complete:
             problems.append("open-order list incomplete")
-        ids = [t.trade_id for t in activity.trades]
-        if len(ids) != len(set(ids)):
-            problems.append("venue history contains duplicate trade ids")
+        repeated = repeated_identities(activity)
+        if repeated:
+            problems.append(f"venue history repeats identities: {repeated[:5]}")
         open_ids = [o.client_order_id for o in activity.open_orders]
         if len(open_ids) != len(set(open_ids)):
             problems.append(f"open-order list contains duplicate order ids: {sorted({i for i in open_ids if open_ids.count(i) > 1})[:5]}")
@@ -234,9 +260,6 @@ class DispositionResolver:
             h = by_hist.get(o.client_order_id)
             if h is not None and (h.status is not o.status or h.filled_quantity != o.filled_quantity):
                 problems.append(f"order history and open-order list disagree on {o.client_order_id}")
-        mids = [m.movement_id for m in activity.movements]
-        if len(mids) != len(set(mids)):
-            problems.append("venue history contains duplicate movement ids")
         return problems
 
     @staticmethod
@@ -312,7 +335,8 @@ class DispositionResolver:
     @staticmethod
     def _digest(activity: AccountActivity) -> str:
         payload = {
-            "trades": sorted([t.trade_id, t.client_order_id, str(t.quantity), str(t.price), str(t.fee), t.fee_asset] for t in activity.trades),
+            "trades": sorted(([t.trade_id, t.client_order_id, str(t.quantity), str(t.price), str(t.fee), t.fee_asset] for t in activity.trades),
+                             key=lambda row: [str(v) for v in row]),  # a trade may name no order
             "movements": sorted([m.movement_id, m.asset, str(m.amount), m.kind, m.reference] for m in activity.movements),
             "open": sorted(o.client_order_id for o in activity.open_orders),
             "orders": sorted([o.client_order_id, o.status.value, str(o.filled_quantity)] for o in activity.order_history),
