@@ -1,0 +1,37 @@
+[Unit]
+Description=Volatility Ghost paper-trading runtime
+Wants=network-online.target volatility-ghost-signer.service
+After=network-online.target volatility-ghost-signer.service
+
+[Service]
+Type=simple
+User=vghost
+Group=vghost
+WorkingDirectory=/opt/volatility_ghost
+EnvironmentFile=-/etc/volatility-ghost/env
+ExecStart=/opt/volatility_ghost/.venv/bin/python -m scripts.run_paper --config /opt/volatility_ghost/config/settings.yaml
+# SIGTERM -> runtime cancels open orders, snapshots equity, reconciles, anchors, releases ownership, exits.
+# After a crash the next start waits out the dead process's lease (paper.ops.lease_seconds).
+KillSignal=SIGTERM
+TimeoutStopSec=30
+Restart=on-failure
+# Exit 4 = fenced (another process owns the ledger): do not restart into a conflict.
+RestartPreventExitStatus=4
+# Exit 5 = lease expired: restart reacquires ownership after the takeover wait.
+RestartSec=10
+StartLimitIntervalSec=600
+StartLimitBurst=5
+# Hardening
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+# /run/lock: the venue-account lock directory (execution/account_lock.py PRODUCTION_LOCK_DIR) is created there
+ReadWritePaths=/opt/volatility_ghost/state /opt/volatility_ghost/logs /run/lock
+# Trust file (public keys only) read-only. The signing key and the anchor log
+# belong to the signer user and are invisible to this unit (IA-EXT-02).
+ReadOnlyPaths=/etc/volatility-ghost/checkpoint
+InaccessiblePaths=/var/lib/vg-signer
+
+[Install]
+WantedBy=multi-user.target

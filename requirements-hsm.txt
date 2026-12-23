@@ -1,0 +1,6 @@
+# PKCS#11 checkpoint signing (IA-EXT-02): install on the signing host.
+# Plus the token's PKCS#11 library: a hardware HSM vendor's module, a cloud
+# HSM's PKCS#11 client, or SoftHSM 2.6+ for development and tests
+# (apt install softhsm2).
+-r requirements.txt
+python-pkcs11>=0.10,<0.11
