@@ -14,8 +14,8 @@ class Position:
     def apply_fill(
         self, side: str, quantity: Decimal, price: Decimal, fee: Decimal
     ) -> None:
-        if quantity <= 0 or price <= 0 or fee < 0:
-            raise ValueError("fill quantity/price must be positive and fee nonnegative")
+        if quantity <= 0 or price <= 0 or not fee.is_finite():
+            raise ValueError("fill quantity/price must be positive and fee finite (a negative fee is a rebate)")
         if side == "buy":
             prior_cost = self.quantity * self.average_price
             self.quantity += quantity

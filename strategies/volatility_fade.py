@@ -15,7 +15,9 @@ class VolatilityFadeStrategy(BaseStrategy):
         self.lookback = lookback
         self.threshold = threshold
 
-    def generate_signal(self, prices: Sequence[float] | None) -> SignalDecision:
+    def generate_signal(
+        self, prices: Sequence[float] | None, volumes: Sequence[float] | None = None
+    ) -> SignalDecision:
         if prices is None:
             raise StrategyError("prices cannot be None")
 
@@ -32,12 +34,14 @@ class VolatilityFadeStrategy(BaseStrategy):
             return SignalDecision(signal="neutral", strength=0.0, reason="flat volatility")
 
         deviation = (current - mean) / mean
+        # Strength is 0 at the threshold and saturates at 3x the threshold.
+        excess = (abs(deviation) - self.threshold) / (2 * self.threshold)
         if deviation > self.threshold:
             signal = "sell"
-            strength = min(1.0, deviation / self.threshold)
+            strength = min(1.0, excess)
         elif deviation < -self.threshold:
             signal = "buy"
-            strength = min(1.0, abs(deviation) / self.threshold)
+            strength = min(1.0, excess)
         else:
             signal = "neutral"
             strength = 0.0

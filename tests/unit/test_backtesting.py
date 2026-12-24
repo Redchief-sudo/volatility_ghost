@@ -4,7 +4,7 @@ from risk.sizing import RiskManager
 
 
 class SequenceStrategy:
-    def generate_signal(self, prices):
+    def generate_signal(self, prices, volumes=None):
         if len(prices) == 2:
             return SignalDecision(signal="buy")
         if len(prices) == 3:

@@ -15,7 +15,9 @@ class MomentumContinuationStrategy(BaseStrategy):
         self.lookback = lookback
         self.threshold = threshold
 
-    def generate_signal(self, prices: Sequence[float] | None) -> SignalDecision:
+    def generate_signal(
+        self, prices: Sequence[float] | None, volumes: Sequence[float] | None = None
+    ) -> SignalDecision:
         if prices is None:
             raise StrategyError("prices cannot be None")
 
@@ -24,7 +26,9 @@ class MomentumContinuationStrategy(BaseStrategy):
             return SignalDecision(signal="neutral", strength=0.0, reason="insufficient history")
 
         recent = normalized[-self.lookback - 1 :]
-        returns = [(recent[i + 1] - recent[i]) / max(abs(recent[i]), 1.0) for i in range(len(recent) - 1)]
+        if any(price <= 0 for price in recent):
+            return SignalDecision(signal="neutral", strength=0.0, reason="non-positive price in window")
+        returns = [recent[i + 1] / recent[i] - 1 for i in range(len(recent) - 1)]
         avg_return = sum(returns) / len(returns)
 
         if avg_return > self.threshold:

@@ -105,8 +105,8 @@ def normalize_order_book(
     payload: Mapping[str, Any], *, symbol: str, source: str
 ) -> OrderBookSnapshot:
     timestamp = _timestamp_value(payload.get("timestamp", 0))
-    bids = _parse_levels(payload.get("bids", []))
-    asks = _parse_levels(payload.get("asks", []))
+    bids = _parse_levels(payload.get("bids", []), descending=True)
+    asks = _parse_levels(payload.get("asks", []), descending=False)
     if not bids or not asks:
         raise MarketDataError("order book must contain bids and asks")
     if bids[0].price >= asks[0].price:
@@ -129,19 +129,26 @@ def normalize_order_book(
     )
 
 
-def _parse_levels(raw: Any) -> tuple[OrderBookLevel, ...]:
+def _parse_levels(raw: Any, *, descending: bool) -> tuple[OrderBookLevel, ...]:
+    """Parse [price, size] levels; bids sort descending, asks ascending.
+    Zero-size levels are dropped (they denote deletions)."""
     if not isinstance(raw, (list, tuple)):
         raise MarketDataError("order book levels must be a sequence")
     levels: list[OrderBookLevel] = []
     for item in raw:
         if not isinstance(item, (list, tuple)) or len(item) < 2:
             raise MarketDataError("order book level must be [price, size]")
-        price = Decimal(str(item[0]))
-        size = Decimal(str(item[1]))
+        try:
+            price = Decimal(str(item[0]))
+            size = Decimal(str(item[1]))
+        except Exception as exc:
+            raise MarketDataError("order book level is not numeric") from exc
         if price <= 0 or size < 0:
-            raise MarketDataError("order book level price and size must be positive")
+            raise MarketDataError("order book level price must be positive and size nonnegative")
+        if size == 0:
+            continue
         levels.append(OrderBookLevel(price=price, size=size))
-    return tuple(sorted(levels, key=lambda level: level.price, reverse=True))
+    return tuple(sorted(levels, key=lambda level: level.price, reverse=descending))
 
 
 def _timestamp_value(value: Any) -> datetime:

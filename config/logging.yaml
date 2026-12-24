@@ -2,17 +2,24 @@ version: 1
 disable_existing_loggers: false
 formatters:
   json:
-    format: '{"timestamp":"%(asctime)s","level":"%(levelname)s","logger":"%(name)s","message":"%(message)s"}'
+    (): core.logging_setup.JsonFormatter
+    service: volatility_ghost
 handlers:
   stderr:
     class: logging.StreamHandler
     formatter: json
     level: INFO
-loggers:
-  volatility_ghost:
-    handlers: [stderr]
+  file:
+    class: logging.handlers.RotatingFileHandler
+    formatter: json
     level: INFO
-    propagate: false
+    filename: logs/volatility_ghost.jsonl
+    maxBytes: 52428800
+    backupCount: 10
+    encoding: utf-8
 root:
-  handlers: [stderr]
-  level: WARNING
+  handlers: [stderr, file]
+  level: INFO
+loggers:
+  aiohttp.access:
+    level: WARNING

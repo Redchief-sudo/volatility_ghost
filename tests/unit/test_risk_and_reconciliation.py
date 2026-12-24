@@ -5,6 +5,7 @@ from decimal import Decimal
 import pytest
 
 from core.constants import RuntimeMode
+from tests.fixtures.fencing import EvidenceFreeVenueMixin
 from execution.exchange.base import ExchangeClient, LiveOrderResult
 from execution.reconciliation import PortfolioReconciler
 from interfaces.permissions import TradingPermissions
@@ -95,7 +96,7 @@ def test_trading_permissions_allows_no_submission_in_paper_mode():
     permissions.validate()  # must not raise
 
 
-class _StubExchange(ExchangeClient):
+class _StubExchange(EvidenceFreeVenueMixin, ExchangeClient):
     def __init__(self, balances: dict[str, Decimal]):
         self._balances = balances
 
@@ -110,6 +111,12 @@ class _StubExchange(ExchangeClient):
 
     async def get_order(self, symbol, client_order_id):
         raise NotImplementedError
+
+    async def place_stop_order(self, *args, **kwargs):
+        raise AssertionError("not used by this test double")
+
+    async def get_balance_detail(self):
+        return {}
 
     async def get_exchange_info(self):
         return {}
@@ -139,4 +146,4 @@ async def test_portfolio_reconciler_reports_discrepancy_beyond_tolerance():
     assert result["status"] == "discrepancy_found"
     assert len(result["discrepancies"]) == 1
     assert result["discrepancies"][0]["asset"] == "BTC"
-    assert result["discrepancies"][0]["difference"] == pytest.approx(-0.5)
+    assert Decimal(result["discrepancies"][0]["difference"]) == Decimal("-0.5")

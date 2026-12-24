@@ -27,8 +27,14 @@ def check_bar_quality(
     expected_interval_seconds: float | None = None,
     stale_threshold_seconds: float = 60.0,
     max_price_change: float = 0.20,
+    *,
+    as_of: datetime | None = None,
 ) -> DataQualityReport:
-    """Validate a series of normalized bars for stale, bad, or gap issues.
+    """Validate a series of normalized bars for bad, gap, and staleness issues.
+
+    Staleness is a property of the feed, not of history: when ``as_of`` is
+    given, ``stale_count`` is 1 if the newest bar's close time (timestamp +
+    interval) lags ``as_of`` by more than ``stale_threshold_seconds``.
 
     ``bars`` should be objects with ``timestamp`` (ISO-8601 UTC string),
     ``open``, ``high``, ``low``, ``close`` (float), and ``volume`` (float).
@@ -42,17 +48,12 @@ def check_bar_quality(
     previous: Any | None = None
     previous_ts: datetime | None = None
 
-    now = datetime.now(timezone.utc)
-
     for bar in bars:
         ts = _parse_timestamp(getattr(bar, "timestamp", None))
         if ts is None:
             issues.append("bar missing timestamp")
             bad_tick_count += 1
             continue
-
-        if (now - ts).total_seconds() > stale_threshold_seconds:
-            stale_count += 1
 
         open_price = float(getattr(bar, "open", 0.0))
         high = float(getattr(bar, "high", 0.0))
@@ -91,6 +92,13 @@ def check_bar_quality(
         previous = bar
         previous_ts = ts
 
+    if as_of is not None and previous_ts is not None:
+        close_time = previous_ts.timestamp() + (expected_interval_seconds or 0.0)
+        lag = _parse_timestamp(as_of).timestamp() - close_time
+        if lag > stale_threshold_seconds:
+            stale_count = 1
+            issues.append(f"feed stale: newest bar closed {lag:.0f}s before as_of")
+
     return DataQualityReport(
         symbol=symbol,
         count=len(bars),
@@ -107,6 +115,8 @@ def check_tick_quality(
     symbol: str,
     stale_threshold_seconds: float = 60.0,
     max_price_change: float = 0.20,
+    *,
+    as_of: datetime | None = None,
 ) -> DataQualityReport:
     issues: list[str] = []
     stale_count = 0
@@ -116,7 +126,6 @@ def check_tick_quality(
 
     previous_ts: datetime | None = None
     previous_price: Decimal | None = None
-    now = datetime.now(timezone.utc)
 
     for tick in ticks:
         ts = _parse_timestamp(getattr(tick, "timestamp", None))
@@ -132,9 +141,6 @@ def check_tick_quality(
             issues.append(f"non-positive price/size at {ts.isoformat()}")
             bad_tick_count += 1
             continue
-
-        if (now - ts).total_seconds() > stale_threshold_seconds:
-            stale_count += 1
 
         if previous_ts is not None:
             gap = (ts - previous_ts).total_seconds()
@@ -152,6 +158,12 @@ def check_tick_quality(
 
         previous_ts = ts
         previous_price = price
+
+    if as_of is not None and previous_ts is not None:
+        lag = (_parse_timestamp(as_of) - previous_ts).total_seconds()
+        if lag > stale_threshold_seconds:
+            stale_count = 1
+            issues.append(f"feed stale: newest tick {lag:.0f}s before as_of")
 
     return DataQualityReport(
         symbol=symbol,

@@ -1,6 +1,6 @@
 mode: paper
-symbol: BTCUSDT
-starting_cash: 10000
+symbol: BTCUSDT          # used by the one-shot CLI (main.py)
+starting_cash: 10000     # initial paper capital, in paper.quote_asset
 
 strategy:
   name: ai_ensemble
@@ -8,16 +8,115 @@ strategy:
     minimum_return: 0.005
     maximum_volatility: 0.05
     minimum_confidence: 0.5
+    maximum_volume_spike: 5.0
 
 risk:
-  risk_fraction: 0.005
-  max_position_fraction: 0.20
-  max_daily_loss_fraction: 0.02
-  max_drawdown_fraction: 0.10
+  risk_fraction: 0.005            # equity risked per trade (entry -> stop distance)
+  max_position_fraction: 0.20     # per-position notional cap as fraction of equity
+  max_daily_loss_fraction: 0.02   # vs. equity at UTC day start; latches kill switch
+  max_drawdown_fraction: 0.10     # vs. peak equity; latches kill switch
 
-execution:
+execution:                        # bar-level model for backtests / one-shot CLI
   fee_bps: 10
   slippage_bps: 5
   quantity_step: 0.00001
   minimum_quantity: 0.00001
   minimum_notional: 10
+
+paper:
+  venue: binance                  # binance | bybit (public market data)
+  symbols: [BTCUSDT, ETHUSDT]
+  interval: 1m
+  warmup_bars: 200
+  quote_asset: USDT
+  ledger_path: state/paper_ledger.db
+  venue_store_path: state/paper_venue.db   # the paper venue's own record (independent evidence)
+  record_path: state/recordings   # remove to disable market recording
+  # rest_base / ws_base override venue endpoints (e.g. testnet or data mirrors)
+
+  instruments:                    # rules are refreshed from the venue at startup;
+    BTCUSDT:                      # values here are the fallback if that fails
+      base: BTC
+      quote: USDT
+      tick_size: 0.01
+      quantity_step: 0.00001
+      minimum_quantity: 0.00001
+      minimum_notional: 5
+    ETHUSDT:
+      base: ETH
+      quote: USDT
+      tick_size: 0.01
+      quantity_step: 0.0001
+      minimum_quantity: 0.0001
+      minimum_notional: 5
+
+  simulator:
+    maker_fee_bps: 10
+    taker_fee_bps: 10
+    latency_ms: 75                # submit -> matching delay
+    fee_mode: received            # received (venue default) | quote
+    queue_participation: 0.8      # share of prints at our level that reach us
+
+  entries:
+    atr_period: 14
+    stop_atr_multiple: 2.0
+    take_profit_r: 2.0            # take profit at 2x initial risk
+    max_entry_slippage_bps: 15    # marketable-limit IOC cap above best ask
+    max_exit_slippage_bps: 50     # exit IOC floor below best bid (market after 3 misses)
+    reentry_cooldown_bars: 3
+    trailing_stop: false
+    venue_stops: true                 # mirror every stop as a venue-held order (survives process death)
+    protective_stop_type: stop_limit  # stop_limit | stop_market (binance only)
+    protective_stop_limit_bps: 50     # stop-limit price = trigger - 50bps
+    stop_escalation_seconds: 10       # if bid stays through the stop this long, engine exits itself
+    stop_replace_min_seconds: 5       # rate limit for trailing-stop cancel/replace
+
+  pretrade:
+    max_order_notional: 2500
+    max_gross_exposure_fraction: 0.6
+    max_spread_bps: 25
+    max_book_age_seconds: 5
+    price_band_bps: 100
+    max_open_orders_per_symbol: 2
+    max_orders_per_minute: 30
+
+  ops:
+    health_host: 127.0.0.1
+    health_port: 8787
+    equity_interval_seconds: 10
+    reconcile_interval_seconds: 60
+    alert_webhook_env: VG_ALERT_WEBHOOK   # Slack/Discord/JSON webhook URL in this env var
+    flatten_on_shutdown: false
+    flatten_on_kill: true
+    anomaly_threshold: 8                  # robust z-score on equity returns
+    log_config: config/logging.yaml
+    lease_seconds: 30                     # single-writer lease (VG-10); a crashed owner blocks takeover this long
+    request_deadline_seconds: 10          # venue-enforced deadline on every order request
+    checkpoint_interval_seconds: 60       # periodic external checkpoint (financial events anchor immediately)
+
+  # External checkpoints (VG-09/VG-16, IA-EXT-02). The runtime holds no private
+  # key and never writes the anchor log: a separate signing service, running
+  # as its own user (deploy/systemd/volatility-ghost-signer.service), owns both
+  # and enforces per-ledger sequencing. The runtime gets only the public trust
+  # file. Create the key AS THE SIGNER USER:
+  #   python -m scripts.checkpoint_keys init --key /var/lib/vg-signer/signing.pem \
+  #       --trust /etc/volatility-ghost/checkpoint/trusted.json
+  # (authority: local_simulated, with anchor_log_path and signing_key_path, exists
+  # only for SIMULATED evidence - tests and deterministic simulation.)
+  checkpoint:
+    authority: service
+    signer_socket: /run/vg-signer/signer.sock
+    signer_uid: 990                       # uid of the vg-signer user on this host
+    signer_timeout_seconds: 5
+    trusted_keys_path: /etc/volatility-ghost/checkpoint/trusted.json
+    # Signer on its own host instead of the socket (mutual TLS 1.3):
+    # signer_address: signer.internal:7443
+    # signer_tls_ca: /etc/volatility-ghost/signer-tls/ca.crt
+    # signer_tls_cert: /etc/volatility-ghost/signer-tls/runtime.crt
+    # signer_tls_key: /etc/volatility-ghost/signer-tls/runtime.key
+    # signer_server_sha256: <SHA-256 of the signer's certificate (DER)>
+    # Anchors must come from a non-exportable token key; allow_exportable_signer_key: true
+    # is for SIMULATED evidence only.
+    # ledger_id: <id>                     # pin the ledger this deployment anchors (required to start
+    #                                     # a new ledger on a signer that already serves one; the
+    #                                     # runtime prints the id). Also set it as VG_LEDGER_ID for the signer.

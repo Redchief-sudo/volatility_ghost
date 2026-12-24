@@ -16,7 +16,7 @@ class StubStrategy:
     def __init__(self, signal):
         self.signal = signal
 
-    def generate_signal(self, prices):
+    def generate_signal(self, prices, volumes=None):
         return self.signal
 
 

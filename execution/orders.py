@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from decimal import Decimal, ROUND_DOWN
+from decimal import ROUND_DOWN, ROUND_UP, Decimal
 from typing import Any
 
 from core.constants import OrderSide, OrderStatus
@@ -16,10 +16,13 @@ class ExchangeRules:
     quantity_step: Decimal = Decimal("0.00000001")
     minimum_quantity: Decimal = Decimal("0.00000001")
     minimum_notional: Decimal = Decimal("0")
+    tick_size: Decimal = Decimal("0.00000001")
 
     def __post_init__(self) -> None:
         if self.quantity_step <= 0 or self.minimum_quantity <= 0:
             raise ValueError("quantity constraints must be positive")
+        if self.tick_size <= 0:
+            raise ValueError("tick_size must be positive")
         if self.minimum_notional < 0:
             raise ValueError("minimum_notional cannot be negative")
 
@@ -29,16 +32,28 @@ class ExchangeRules:
         quantity_step: float,
         minimum_quantity: float,
         minimum_notional: float,
+        tick_size: float | str | Decimal = "0.00000001",
     ) -> "ExchangeRules":
         return cls(
             quantity_step=_decimal(quantity_step),
             minimum_quantity=_decimal(minimum_quantity),
             minimum_notional=_decimal(minimum_notional),
+            tick_size=_decimal(tick_size),
         )
 
     def round_quantity(self, quantity: Decimal) -> Decimal:
         steps = (quantity / self.quantity_step).to_integral_value(rounding=ROUND_DOWN)
         return steps * self.quantity_step
+
+    def round_price(self, price: Decimal, *, up: bool) -> Decimal:
+        rounding = ROUND_UP if up else ROUND_DOWN
+        return (price / self.tick_size).to_integral_value(rounding=rounding) * self.tick_size
+
+    def price_on_tick(self, price: Decimal) -> bool:
+        return (price / self.tick_size) == (price / self.tick_size).to_integral_value()
+
+    def quantity_on_step(self, quantity: Decimal) -> bool:
+        return (quantity / self.quantity_step) == (quantity / self.quantity_step).to_integral_value()
 
 
 @dataclass(frozen=True, slots=True)

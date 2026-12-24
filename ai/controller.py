@@ -42,8 +42,7 @@ class AIController:
         signal = momentum.signal
         if (
             signal == "neutral"
-            or regime.evidence.get("return_volatility", float("inf"))
-            > self.regime.maximum_volatility
+            or regime.evidence.get("regime") in {"volatile", "volume_spike"}
             or confidence < self.minimum_confidence
         ):
             signal = "neutral"

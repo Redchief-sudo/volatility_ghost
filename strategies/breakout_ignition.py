@@ -15,7 +15,9 @@ class BreakoutIgnitionStrategy(BaseStrategy):
         self.lookback = lookback
         self.threshold = threshold
 
-    def generate_signal(self, prices: Sequence[float] | None) -> SignalDecision:
+    def generate_signal(
+        self, prices: Sequence[float] | None, volumes: Sequence[float] | None = None
+    ) -> SignalDecision:
         if prices is None:
             raise StrategyError("prices cannot be None")
 

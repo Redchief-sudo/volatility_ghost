@@ -1,0 +1,15 @@
+services:
+  paper:
+    build: .
+    restart: unless-stopped
+    stop_grace_period: 30s
+    environment:
+      - VG_ALERT_WEBHOOK=${VG_ALERT_WEBHOOK:-}
+      - VG_HEALTH_HOST=0.0.0.0
+    volumes:
+      - ./state:/app/state      # ledger + paper venue + market recordings (durable)
+      - ./logs:/app/logs
+      - ./anchors:/app/anchors  # external checkpoint log: use separate storage in production
+      - /etc/volatility-ghost/checkpoint:/etc/volatility-ghost/checkpoint:ro  # signing key (0600) + trust file
+    ports:
+      - "127.0.0.1:8787:8787"

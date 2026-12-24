@@ -16,7 +16,13 @@ class BaseStrategy(ABC):
     name: str = "base"
 
     @abstractmethod
-    def generate_signal(self, prices: Sequence[float] | Any) -> SignalDecision | str:
+    def generate_signal(
+        self, prices: Sequence[float] | Any, volumes: Sequence[float] | None = None
+    ) -> SignalDecision:
+        """Return a signal from completed-bar closes (oldest first).
+
+        ``volumes``, when given, is aligned 1:1 with ``prices``.
+        """
         raise NotImplementedError
 
     def _normalize_prices(self, prices: Sequence[float] | Any) -> list[float]:

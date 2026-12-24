@@ -23,9 +23,13 @@ class RestMarketDataFeed:
         *,
         request_timeout: float = 10.0,
         attempts: int = 3,
+        binance_base: str = "https://data-api.binance.vision",
+        bybit_base: str = "https://api.bybit.com",
     ):
         if request_timeout <= 0 or attempts <= 0:
             raise ValueError("request_timeout and attempts must be positive")
+        self.binance_base = binance_base.rstrip("/")
+        self.bybit_base = bybit_base.rstrip("/")
         self.session = session
         self.request_timeout = request_timeout
         self.attempts = attempts
@@ -36,7 +40,7 @@ class RestMarketDataFeed:
         if not 1 <= limit <= 1_000:
             raise ValueError("Binance limit must be between 1 and 1000")
         payload = await self._get_json(
-            "https://data-api.binance.vision/api/v3/klines",
+            f"{self.binance_base}/api/v3/klines",
             {"symbol": symbol.upper(), "interval": interval, "limit": limit},
         )
         if not isinstance(payload, list):
@@ -77,7 +81,7 @@ class RestMarketDataFeed:
         if not 1 <= limit <= 1_000:
             raise ValueError("Bybit limit must be between 1 and 1000")
         payload = await self._get_json(
-            "https://api.bybit.com/v5/market/kline",
+            f"{self.bybit_base}/v5/market/kline",
             {
                 "category": "spot",
                 "symbol": symbol.upper(),

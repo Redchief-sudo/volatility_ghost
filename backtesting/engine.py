@@ -47,6 +47,7 @@ class BacktestEngine:
     def run(self, bars: Iterable[MarketSnapshot]) -> dict[str, Any]:
         history = list(bars)
         self._validate_history(history)
+        symbol = history[0].symbol
 
         trades: list[dict[str, Any]] = []
         rejected_orders: list[dict[str, Any]] = []
@@ -56,15 +57,16 @@ class BacktestEngine:
         previous_realized_pnl = Decimal("0")
 
         for index in range(len(history) - 1):
+            window = history[: index + 1]
             signal = self.strategy.generate_signal(
-                [bar.close for bar in history[: index + 1]]
+                [bar.close for bar in window], volumes=[bar.volume for bar in window]
             )
             signal_name = (
                 signal.signal if isinstance(signal, SignalDecision) else str(signal)
             )
             execution_bar = history[index + 1]
 
-            if self.executor.position > 0 and active_stop is not None:
+            if self.executor.position_of(symbol) > 0 and active_stop is not None:
                 stop_fill = self._stop_fill(execution_bar, active_stop)
                 if stop_fill is not None:
                     result = self._close_position(execution_bar, stop_fill)
@@ -74,7 +76,7 @@ class BacktestEngine:
                         result, previous_realized_pnl, closed_pnls
                     )
 
-            if signal_name == "buy" and self.executor.position == 0:
+            if signal_name == "buy" and self.executor.position_of(symbol) == 0:
                 entry = execution_bar.open
                 stop_loss = entry * (1 - self.stop_loss_fraction)
                 proposed_size = self.risk_manager.calculate_position_size(
@@ -83,7 +85,7 @@ class BacktestEngine:
                     stop_loss=stop_loss,
                     risk_fraction=self.risk_fraction,
                 )
-                size = self.executor.allowable_buy_size(proposed_size, entry)
+                size = self.executor.allowable_buy_size(proposed_size, entry, symbol)
                 if size <= 0:
                     rejected_orders.append(
                         {
@@ -97,7 +99,7 @@ class BacktestEngine:
                             "fee": 0.0,
                             "reason": "no executable size after capital and exchange constraints",
                             "cash": float(self.executor.cash),
-                            "position": float(self.executor.position),
+                            "position": float(self.executor.position_of(symbol)),
                             "realized_pnl": float(self.executor.realized_pnl),
                         }
                     )
@@ -125,7 +127,7 @@ class BacktestEngine:
                         previous_realized_pnl = self._capture_pnl(
                             result, previous_realized_pnl, closed_pnls
                         )
-            elif signal_name == "sell" and self.executor.position > 0:
+            elif signal_name == "sell" and self.executor.position_of(symbol) > 0:
                 result = self._close_position(execution_bar, execution_bar.open)
                 self._record(result, execution_bar.timestamp, trades, rejected_orders)
                 active_stop = None
@@ -135,7 +137,7 @@ class BacktestEngine:
 
             equity_curve.append(self.executor.equity(execution_bar.close))
 
-        if self.executor.position > 0:
+        if self.executor.position_of(symbol) > 0:
             final_bar = history[-1]
             result = self._close_position(final_bar, final_bar.close)
             self._record(result, final_bar.timestamp, trades, rejected_orders)
@@ -191,8 +193,8 @@ class BacktestEngine:
             ExecutionPlan(
                 symbol=bar.symbol,
                 side="sell",
-                size=float(self.executor.position),
-                entry=float(self.executor.entry_price),
+                size=float(self.executor.position_of(bar.symbol)),
+                entry=float(self.executor.entry_price_of(bar.symbol)),
             ),
             mark_price=price,
         )

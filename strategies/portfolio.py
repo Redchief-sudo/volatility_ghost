@@ -25,9 +25,9 @@ class PortfolioSignal:
 class MultiStrategyPortfolio:
     """Combines multiple strategies into a single portfolio-level decision.
 
-    The aggregate signal is a weighted vote across child strategies. This is a
-    scaffold; a production system would incorporate covariance, turnover, and
-    risk constraints.
+    The aggregate signal is a strength-weighted vote across child strategies.
+    It is a signal combiner only: position sizing and portfolio risk are
+    enforced downstream by the runtime's sizer and pre-trade gate.
     """
 
     def __init__(self, allocations: Sequence[StrategyAllocation]):
